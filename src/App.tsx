@@ -29,7 +29,19 @@ export default function App() {
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [logs, setLogs] = useState<any[]>([]);
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
+
+  // Load logs
+  const fetchLogs = useCallback(async () => {
+    try {
+      const res = await axios.get('/api/logs');
+      setLogs(res.data);
+    } catch (error) {
+      console.error("Error loading logs:", error);
+    }
+  }, []);
 
   // Load data from API
   const fetchData = useCallback(async () => {
@@ -65,7 +77,10 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+    fetchLogs();
+    const interval = setInterval(fetchLogs, 5000);
+    return () => clearInterval(interval);
+  }, [fetchData, fetchLogs]);
 
   const onConnect = useCallback(
     (params: Connection) => setEdges((eds) => addEdge({ 
@@ -80,10 +95,17 @@ export default function App() {
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     setSelectedNodeId(node.id);
+    setSelectedEdgeId(null);
+  }, []);
+
+  const onEdgeClick = useCallback((_: React.MouseEvent, edge: Edge) => {
+    setSelectedEdgeId(edge.id);
+    setSelectedNodeId(null);
   }, []);
 
   const onPaneClick = useCallback(() => {
     setSelectedNodeId(null);
+    setSelectedEdgeId(null);
   }, []);
 
   const onAddNode = useCallback((type: ModuleType) => {
@@ -207,7 +229,24 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  const onTriggerTest = async (edgeId: string) => {
+    const edge = edges.find(e => e.id === edgeId);
+    if (!edge) return;
+    try {
+      const res = await axios.post('/api/trigger', {
+        sourceId: edge.source,
+        targetId: edge.target,
+        payload: { test: true, timestamp: new Date().toISOString() }
+      });
+      alert(`Trigger envoyé ! Statut: ${res.data.status}`);
+      fetchLogs();
+    } catch (error: any) {
+      alert(`Erreur Trigger: ${error.response?.data?.error || error.message}`);
+    }
+  };
+
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
+  const selectedEdge = edges.find((e) => e.id === selectedEdgeId) || null;
 
   return (
     <div className="flex h-screen w-screen bg-gray-950 overflow-hidden font-sans text-white">
@@ -219,6 +258,7 @@ export default function App() {
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           onNodeClick={onNodeClick}
+          onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodeTypes={nodeTypes}
           fitView
@@ -233,11 +273,33 @@ export default function App() {
             </h1>
             <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-1">Living System Orchestrator</p>
           </Panel>
+
+          <Panel position="bottom-left" className="w-80 max-h-48 overflow-y-auto bg-gray-900/90 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-2xl text-[10px] m-4">
+            <h3 className="font-bold text-blue-400 uppercase tracking-widest mb-2 flex items-center gap-2">
+              <span className="w-2 h-2 bg-blue-500 rounded-full animate-pulse" />
+              System Logs (Real-time)
+            </h3>
+            <div className="space-y-1">
+              {logs.length === 0 && <p className="text-gray-600 italic">No events recorded yet...</p>}
+              {logs.map((log) => (
+                <div key={log.id} className="border-l-2 border-gray-700 pl-2 py-1">
+                  <span className="text-gray-500">[{new Date(log.timestamp).toLocaleTimeString()}]</span>{' '}
+                  <span className={`font-bold ${
+                    log.type.includes('ERROR') ? 'text-red-400' : 
+                    log.type === 'OPTIMIZATION' ? 'text-yellow-400' : 'text-green-400'
+                  }`}>
+                    {log.type}
+                  </span>: {log.message}
+                </div>
+              ))}
+            </div>
+          </Panel>
         </ReactFlow>
       </div>
 
       <Sidebar
         selectedNode={selectedNode}
+        selectedEdge={selectedEdge}
         onUpdateNode={onUpdateNode}
         onAddNode={onAddNode}
         onDeleteNode={onDeleteNode}
@@ -246,6 +308,8 @@ export default function App() {
         onExport={onExport}
         onImport={onImport}
         onOptimize={onOptimize}
+        onTriggerTest={onTriggerTest}
+        onUpdateEdge={(id, data) => setEdges(eds => eds.map(e => e.id === id ? { ...e, data: { ...e.data, ...data } } : e))}
       />
     </div>
   );

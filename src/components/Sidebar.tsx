@@ -4,7 +4,9 @@ import { X, Plus, Copy, Trash2, Download, Upload, Save, Settings, Zap, Play, Bar
 
 type SidebarProps = {
   selectedNode: any | null;
+  selectedEdge: any | null;
   onUpdateNode: (id: string, data: Partial<ModuleData>) => void;
+  onUpdateEdge: (id: string, data: any) => void;
   onAddNode: (type: ModuleType) => void;
   onDeleteNode: (id: string) => void;
   onDuplicateNode: (id: string) => void;
@@ -12,18 +14,22 @@ type SidebarProps = {
   onExport: () => void;
   onImport: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onOptimize: (id: string, kpiValue: number) => void;
+  onTriggerTest: (edgeId: string) => void;
 };
 
 const Sidebar = ({
   selectedNode,
+  selectedEdge,
   onUpdateNode,
+  onUpdateEdge,
   onAddNode,
   onDeleteNode,
   onDuplicateNode,
   onSave,
   onExport,
   onImport,
-  onOptimize
+  onOptimize,
+  onTriggerTest
 }: SidebarProps) => {
   const [kpiInput, setKpiInput] = useState(85);
 
@@ -152,10 +158,67 @@ const Sidebar = ({
               </div>
             </div>
           </div>
+        ) : selectedEdge ? (
+          <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-200">
+            <div className="bg-green-50 p-3 rounded-lg border border-green-100">
+              <h3 className="text-[10px] font-black text-green-700 uppercase mb-1 flex items-center gap-2">
+                <Zap size={12} /> Trigger Configuration
+              </h3>
+              <p className="text-[9px] text-green-600">Action déclenchée lors du flux</p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Type de Trigger</label>
+                <select 
+                  value={selectedEdge.data?.trigger?.type || 'webhook'}
+                  onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, type: e.target.value } })}
+                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
+                >
+                  <option value="webhook">Webhook (n8n, Make, API)</option>
+                  <option value="none">Aucun</option>
+                </select>
+              </div>
+
+              {selectedEdge.data?.trigger?.type === 'webhook' && (
+                <>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">URL Webhook</label>
+                    <input
+                      type="text"
+                      placeholder="https://n8n.votre-serveur.com/..."
+                      value={selectedEdge.data?.trigger?.url || ''}
+                      onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, url: e.target.value } })}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Méthode</label>
+                    <select 
+                      value={selectedEdge.data?.trigger?.method || 'POST'}
+                      onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, method: e.target.value } })}
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
+                    >
+                      <option value="POST">POST</option>
+                      <option value="GET">GET</option>
+                      <option value="PUT">PUT</option>
+                    </select>
+                  </div>
+                  <button 
+                    onClick={() => onTriggerTest(selectedEdge.id)}
+                    disabled={!selectedEdge.data?.trigger?.url}
+                    className="w-full py-2 bg-green-600 text-white rounded-md text-[10px] font-black uppercase flex items-center justify-center gap-2 hover:bg-green-700 transition-colors disabled:opacity-50"
+                  >
+                    <Play size={12} /> Tester le Webhook (Réel)
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="h-40 flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-gray-100 rounded-xl">
             <Settings className="w-8 h-8 text-gray-200 mb-2" />
-            <p className="text-xs text-gray-400">Sélectionnez un module pour activer l'évolution</p>
+            <p className="text-xs text-gray-400">Sélectionnez un module ou une connexion pour activer l'évolution</p>
           </div>
         )}
       </div>

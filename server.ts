@@ -55,6 +55,14 @@ function initDb() {
         label TEXT,
         trigger_config TEXT DEFAULT '{}'
       );
+
+      CREATE TABLE IF NOT EXISTS logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
+        type TEXT,
+        message TEXT,
+        details TEXT
+      );
     `);
     console.log("Database initialized successfully.");
   } catch (error) {
@@ -147,6 +155,16 @@ app.post("/api/connections", (req, res) => {
   }
 });
 
+// Logs Endpoint
+app.get("/api/logs", (req, res) => {
+  try {
+    const logs = db.prepare("SELECT * FROM logs ORDER BY timestamp DESC LIMIT 50").all();
+    res.json(logs);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch logs" });
+  }
+});
+
 // Trigger Endpoint
 app.post("/api/trigger", async (req, res) => {
   try {
@@ -158,13 +176,23 @@ app.post("/api/trigger", async (req, res) => {
     const trigger = JSON.parse(connection.trigger_config || '{}');
     
     if (trigger.type === 'webhook' && trigger.url) {
-      const response = await fetch(trigger.url, {
-        method: trigger.method || 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...trigger.payload, ...payload })
-      });
-      const result = await response.json();
-      return res.json({ status: "triggered", result });
+      try {
+        const response = await fetch(trigger.url, {
+          method: trigger.method || 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...trigger.payload, ...payload })
+        });
+        const result = await response.json();
+        
+        db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+          .run('TRIGGER_SUCCESS', `Webhook sent to ${trigger.url}`, JSON.stringify(result));
+          
+        return res.json({ status: "triggered", result });
+      } catch (fetchError: any) {
+        db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+          .run('TRIGGER_ERROR', `Failed to send webhook to ${trigger.url}`, fetchError.message);
+        throw fetchError;
+      }
     }
     
     res.json({ status: "no_action_configured" });
@@ -186,16 +214,21 @@ app.post("/api/modules/:id/optimize", (req, res) => {
     
     let newLevel = module.level;
     let newProcess = module.process;
+    let upgraded = false;
     
     if (kpiValue > 80) {
       newLevel += 1;
       newProcess = `${module.process} (Optimized v${newLevel})`;
+      upgraded = true;
     }
     
     db.prepare("UPDATE modules SET level=?, process=?, data_history=? WHERE id=?")
       .run(newLevel, newProcess, JSON.stringify(history), req.params.id);
     
-    res.json({ level: newLevel, process: newProcess, upgraded: newLevel > module.level });
+    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+      .run('OPTIMIZATION', `Module ${module.name} optimized with KPI ${kpiValue}`, JSON.stringify({ oldLevel: module.level, newLevel, upgraded }));
+      
+    res.json({ level: newLevel, process: newProcess, upgraded });
   } catch (error) {
     res.status(500).json({ error: "Failed to optimize module" });
   }
