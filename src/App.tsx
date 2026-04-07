@@ -13,13 +13,20 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import axios from 'axios';
-import { Zap } from 'lucide-react';
+import { Zap, Brain, ShieldCheck, Target, Trash2 } from 'lucide-react';
+import { Toaster, toast } from 'sonner';
 
 import CustomNode, { ModuleData, ModuleType } from './components/CustomNode';
+import CustomEdge from './components/CustomEdge';
 import Sidebar from './components/Sidebar';
+import { StrategicDashboard } from './components/StrategicDashboard';
 
 const nodeTypes = {
   custom: CustomNode,
+};
+
+const edgeTypes = {
+  custom: CustomEdge,
 };
 
 const initialNodes: Node[] = [];
@@ -31,6 +38,8 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
+  const [systemStatus, setSystemStatus] = useState<any>(null);
+  const [showStrategic, setShowStrategic] = useState(false);
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
 
   // Load logs
@@ -40,6 +49,16 @@ export default function App() {
       setLogs(res.data);
     } catch (error) {
       console.error("Error loading logs:", error);
+    }
+  }, []);
+
+  // Load system status
+  const fetchStatus = useCallback(async () => {
+    try {
+      const res = await axios.get('/api/system/status');
+      setSystemStatus(res.data);
+    } catch (error) {
+      console.error("Error loading status:", error);
     }
   }, []);
 
@@ -64,12 +83,20 @@ export default function App() {
           kpi: m.kpi,
           tool: m.tool,
           level: m.level || 1,
+          is_autonomous: !!m.is_autonomous,
           data_history: m.data_history || []
         }
       }));
 
+      const loadedEdges = connectionsRes.data.map((c: any) => ({
+        ...c,
+        type: 'custom',
+        animated: true,
+        markerEnd: { type: MarkerType.ArrowClosed, color: '#3b82f6' },
+      }));
+
       setNodes(loadedNodes);
-      setEdges(connectionsRes.data);
+      setEdges(loadedEdges);
     } catch (error) {
       console.error("Error loading data:", error);
     }
@@ -78,15 +105,19 @@ export default function App() {
   useEffect(() => {
     fetchData();
     fetchLogs();
-    const interval = setInterval(fetchLogs, 5000);
+    fetchStatus();
+    const interval = setInterval(() => {
+      fetchLogs();
+      fetchStatus();
+    }, 5000);
     return () => clearInterval(interval);
-  }, [fetchData, fetchLogs]);
+  }, [fetchData, fetchLogs, fetchStatus]);
 
   const onConnect = useCallback(
     (params: Connection) => setEdges((eds) => addEdge({ 
       ...params, 
+      type: 'custom',
       animated: true, 
-      style: { stroke: '#3b82f6', strokeWidth: 2 },
       markerEnd: { type: MarkerType.ArrowClosed, color: '#3b82f6' },
       data: { trigger: { type: 'webhook', url: '', method: 'POST', payload: {} } }
     }, eds)),
@@ -123,6 +154,7 @@ export default function App() {
         kpi: 'Performance',
         tool: 'Standard',
         level: 1,
+        is_autonomous: false,
         data_history: []
       },
     };
@@ -176,10 +208,10 @@ export default function App() {
         ...modulesToSave.map(m => axios.post('/api/modules', m))
       ]);
       
-      alert("Organisme sauvegardé et synchronisé !");
+      toast.success("Système synchronisé avec la base de données.");
     } catch (error) {
       console.error("Error saving data:", error);
-      alert("Erreur lors de la synchronisation.");
+      toast.error("Erreur lors de la synchronisation.");
     }
   };
 
@@ -187,11 +219,17 @@ export default function App() {
     try {
       const res = await axios.post(`/api/modules/${id}/optimize`, { kpiValue });
       if (res.data.upgraded) {
-        alert(`ÉVOLUTION ! Le module est passé au niveau ${res.data.level}`);
+        toast.success(`ÉVOLUTION ! Le module est passé au niveau ${res.data.level}`, {
+          icon: <Brain className="text-blue-500" />,
+          description: "La capacité de traitement a été augmentée."
+        });
+      } else {
+        toast.info("Optimisation terminée. Pas d'évolution nécessaire.");
       }
-      fetchData(); // Refresh to see changes
+      fetchData();
     } catch (error) {
       console.error("Optimization failed:", error);
+      toast.error("Échec de l'optimisation.");
     }
   };
 
@@ -229,20 +267,43 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  const onUpdateEdge = useCallback((id: string, data: any) => {
+    setEdges((eds) =>
+      eds.map((e) => {
+        if (e.id === id) {
+          return {
+            ...e,
+            data: {
+              ...(e.data || {}),
+              ...data,
+            },
+          };
+        }
+        return e;
+      })
+    );
+  }, [setEdges]);
+
   const onTriggerTest = async (edgeId: string) => {
     const edge = edges.find(e => e.id === edgeId);
     if (!edge) return;
-    try {
-      const res = await axios.post('/api/trigger', {
+    
+    toast.promise(
+      axios.post('/api/trigger', {
         sourceId: edge.source,
         targetId: edge.target,
-        payload: { test: true, timestamp: new Date().toISOString() }
-      });
-      alert(`Trigger envoyé ! Statut: ${res.data.status}`);
-      fetchLogs();
-    } catch (error: any) {
-      alert(`Erreur Trigger: ${error.response?.data?.error || error.message}`);
-    }
+        payload: { test: true, timestamp: new Date().toISOString() },
+        triggerOverride: edge.data?.trigger // Send current frontend config for instant test
+      }),
+      {
+        loading: 'Envoi du trigger...',
+        success: (res) => {
+          fetchLogs();
+          return `Trigger envoyé ! Statut: ${res.data.status}`;
+        },
+        error: (err) => `Erreur: ${err.response?.data?.error || err.message}`
+      }
+    );
   };
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
@@ -261,6 +322,7 @@ export default function App() {
           onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           className="bg-slate-950"
         >
@@ -272,6 +334,32 @@ export default function App() {
               REALITER <span className="text-blue-500">EVO</span>
             </h1>
             <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-1">Living System Orchestrator</p>
+            
+            {systemStatus && (
+              <div className="mt-4 pt-4 border-t border-white/5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-[10px] font-bold text-blue-400">
+                    <Brain size={12} className="animate-pulse" />
+                    GREAT SAGE: {systemStatus.status}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-ping" />
+                    <span className="text-[8px] font-bold text-green-500 uppercase">Heartbeat</span>
+                  </div>
+                </div>
+                <div className="text-[9px] text-gray-400 italic max-w-[180px]">
+                  "{systemStatus.last_event}"
+                </div>
+                
+                <button 
+                  onClick={() => setShowStrategic(true)}
+                  className="w-full mt-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[10px] font-black uppercase transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20"
+                >
+                  <Target size={12} />
+                  Ouvrir Oracle Mode
+                </button>
+              </div>
+            )}
           </Panel>
 
           <Panel position="bottom-left" className="w-80 max-h-48 overflow-y-auto bg-gray-900/90 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-2xl text-[10px] m-4">
@@ -309,8 +397,23 @@ export default function App() {
         onImport={onImport}
         onOptimize={onOptimize}
         onTriggerTest={onTriggerTest}
-        onUpdateEdge={(id, data) => setEdges(eds => eds.map(e => e.id === id ? { ...e, data: { ...e.data, ...data } } : e))}
+        onUpdateEdge={onUpdateEdge}
       />
+      <Toaster position="top-right" theme="dark" richColors closeButton />
+      
+      {showStrategic && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-8 bg-black/60 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="relative w-full max-w-6xl max-h-[90vh] overflow-y-auto">
+            <button 
+              onClick={() => setShowStrategic(false)}
+              className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white/20 rounded-full text-white z-10 transition-all"
+            >
+              <Trash2 size={20} />
+            </button>
+            <StrategicDashboard />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

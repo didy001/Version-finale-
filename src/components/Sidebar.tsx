@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
 import { ModuleData, ModuleType } from './CustomNode';
-import { X, Plus, Copy, Trash2, Download, Upload, Save, Settings, Zap, Play, BarChart2 } from 'lucide-react';
+import { 
+  X, Plus, Copy, Trash2, Download, Upload, Save, 
+  Settings, Zap, Play, BarChart2, Brain, 
+  Target, Package, Activity, MessageSquare, 
+  Share2, Users, ChevronRight, Info 
+} from 'lucide-react';
+
+// Platform Skills (The "Spells")
+const PLATFORM_SKILLS: Record<ModuleType, { name: string; icon: any; skills: string[] }> = {
+  ads: { name: 'Facebook Ads', icon: Target, skills: ['Créer Audience', 'Ajuster Budget', 'Lancer Campagne', 'Analyser CTR'] },
+  shopify: { name: 'Shopify Store', icon: Package, skills: ['Créer Produit', 'Appliquer Promo', 'Gérer Stock', 'Suivre Ventes'] },
+  automation: { name: 'Automatisation', icon: Zap, skills: ['Envoyer Email', 'Slack Alert', 'Sync Google Sheets', 'Delay 5min'] },
+  data: { name: 'Base de Données', icon: Activity, skills: ['Enrichir Profil', 'Segmenter Clients', 'Calculer LTV', 'Export CSV'] },
+  custom: { name: 'Module Custom', icon: Settings, skills: ['Action Webhook', 'Script JS', 'Log Event'] }
+};
 
 type SidebarProps = {
   selectedNode: any | null;
@@ -71,7 +85,20 @@ const Sidebar = ({
         {/* Édition de Node */}
         {selectedNode ? (
           <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-200">
-            <div className="flex items-center justify-between bg-blue-50 p-2 rounded-lg border border-blue-100">
+            {/* Section: Raphael's Guidance */}
+            <div className="p-3 bg-blue-50 border border-blue-100 rounded-lg">
+              <div className="flex items-center gap-2 text-blue-600 font-black text-[10px] uppercase tracking-wider mb-2">
+                <Brain size={12} className="animate-pulse" />
+                CONSEIL DU GREAT SAGE (RAPHAEL)
+              </div>
+              <p className="text-[10px] text-blue-800 italic leading-relaxed">
+                {selectedNode.data.level === 1 
+                  ? `Maître, ce module ${selectedNode.data.name} est au stade embryonnaire. Connectez-le à une source de données pour initier son évolution.`
+                  : `Analyse : Le module ${selectedNode.data.name} (LVL ${selectedNode.data.level}) est prêt pour une orchestration complexe. Optimisez le KPI pour débloquer de nouvelles compétences.`}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between bg-gray-50 p-2 rounded-lg border border-gray-100">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 bg-blue-600 text-white rounded-full flex items-center justify-center font-black text-xs">
                   {selectedNode.data.level}
@@ -81,9 +108,20 @@ const Sidebar = ({
                   <p className="text-[9px] text-blue-400">Progression active</p>
                 </div>
               </div>
-              <div className="flex gap-1">
-                <button onClick={() => onDuplicateNode(selectedNode.id)} className="p-1.5 hover:bg-blue-100 text-blue-600 rounded"><Copy size={14} /></button>
-                <button onClick={() => onDeleteNode(selectedNode.id)} className="p-1.5 hover:bg-red-100 text-red-500 rounded"><Trash2 size={14} /></button>
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end mr-2">
+                  <span className="text-[8px] font-bold text-gray-400 uppercase">Autonome</span>
+                  <button 
+                    onClick={() => onUpdateNode(selectedNode.id, { is_autonomous: !selectedNode.data.is_autonomous })}
+                    className={`w-8 h-4 rounded-full transition-colors relative ${selectedNode.data.is_autonomous ? 'bg-green-500' : 'bg-gray-300'}`}
+                  >
+                    <div className={`absolute top-0.5 w-3 h-3 bg-white rounded-full transition-all ${selectedNode.data.is_autonomous ? 'left-4.5' : 'left-0.5'}`} />
+                  </button>
+                </div>
+                <div className="flex gap-1">
+                  <button onClick={() => onDuplicateNode(selectedNode.id)} className="p-1.5 hover:bg-blue-100 text-blue-600 rounded"><Copy size={14} /></button>
+                  <button onClick={() => onDeleteNode(selectedNode.id)} className="p-1.5 hover:bg-red-100 text-red-500 rounded"><Trash2 size={14} /></button>
+                </div>
               </div>
             </div>
 
@@ -112,12 +150,30 @@ const Sidebar = ({
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Processus Actuel</label>
-                <textarea
-                  value={selectedNode.data.process}
-                  onChange={(e) => onUpdateNode(selectedNode.id, { process: e.target.value })}
-                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm h-16 resize-none outline-none"
-                />
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase">Compétences de Plateforme</label>
+                  <div className="px-1 bg-yellow-100 text-yellow-700 rounded text-[8px] font-black uppercase">Direct Connect</div>
+                </div>
+                
+                <div className="space-y-2">
+                  {PLATFORM_SKILLS[selectedNode.data.type || 'custom'].skills.map((skill) => (
+                    <button
+                      key={skill}
+                      onClick={() => onUpdateNode(selectedNode.id, { process: skill })}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-md border text-[11px] font-medium transition-all ${
+                        selectedNode.data.process === skill 
+                        ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-200' 
+                        : 'bg-white border-gray-200 text-gray-600 hover:border-blue-300 hover:bg-blue-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {selectedNode.data.process === skill ? <Zap size={10} /> : <ChevronRight size={10} className="text-gray-300" />}
+                        {skill}
+                      </div>
+                      {selectedNode.data.process === skill && <div className="w-1.5 h-1.5 bg-white rounded-full animate-ping" />}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="p-3 bg-yellow-50 border border-yellow-100 rounded-lg space-y-3">
@@ -169,48 +225,40 @@ const Sidebar = ({
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Type de Trigger</label>
+                <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Action de Sortie</label>
                 <select 
                   value={selectedEdge.data?.trigger?.type || 'webhook'}
-                  onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, type: e.target.value } })}
+                  onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...(selectedEdge.data?.trigger || {}), type: e.target.value } })}
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
                 >
-                  <option value="webhook">Webhook (n8n, Make, API)</option>
-                  <option value="none">Aucun</option>
+                  <option value="webhook">Déclencher sur Plateforme</option>
+                  <option value="none">Aucun (Flux interne)</option>
                 </select>
               </div>
 
               {selectedEdge.data?.trigger?.type === 'webhook' && (
                 <>
                   <div>
-                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">URL Webhook</label>
-                    <input
-                      type="text"
-                      placeholder="https://n8n.votre-serveur.com/..."
-                      value={selectedEdge.data?.trigger?.url || ''}
-                      onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, url: e.target.value } })}
-                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
-                    />
+                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Identifiant Plateforme (URL/ID)</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="ID de la Page ou URL API..."
+                        value={selectedEdge.data?.trigger?.url || ''}
+                        onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...(selectedEdge.data?.trigger || {}), url: e.target.value } })}
+                        className="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
+                      />
+                      <button 
+                        onClick={() => onTriggerTest(selectedEdge.id)}
+                        disabled={!selectedEdge.data?.trigger?.url}
+                        className="p-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50 shadow-md"
+                        title="Tester l'action"
+                      >
+                        <Play size={14} fill="currentColor" />
+                      </button>
+                    </div>
+                    <p className="text-[9px] text-gray-400 mt-1 italic">Raphael : "L'action sera exécutée dès que le flux atteint ce point."</p>
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Méthode</label>
-                    <select 
-                      value={selectedEdge.data?.trigger?.method || 'POST'}
-                      onChange={(e) => onUpdateEdge(selectedEdge.id, { trigger: { ...selectedEdge.data?.trigger, method: e.target.value } })}
-                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-md text-sm outline-none"
-                    >
-                      <option value="POST">POST</option>
-                      <option value="GET">GET</option>
-                      <option value="PUT">PUT</option>
-                    </select>
-                  </div>
-                  <button 
-                    onClick={() => onTriggerTest(selectedEdge.id)}
-                    disabled={!selectedEdge.data?.trigger?.url}
-                    className="w-full py-2 bg-green-600 text-white rounded-md text-[10px] font-black uppercase flex items-center justify-center gap-2 hover:bg-green-700 transition-colors disabled:opacity-50"
-                  >
-                    <Play size={12} /> Tester le Webhook (Réel)
-                  </button>
                 </>
               )}
             </div>

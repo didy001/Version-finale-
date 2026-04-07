@@ -14,6 +14,7 @@ export type ModuleData = {
   kpi: string;
   tool: string;
   level: number;
+  is_autonomous?: boolean;
   data_history: { timestamp: string; value: number }[];
 };
 
@@ -26,14 +27,29 @@ const CustomNode = ({ data, selected }: NodeProps<ModuleData>) => {
       initial={false}
       animate={{ 
         scale: selected ? 1.05 : 1,
-        boxShadow: isEvolved ? '0 0 20px rgba(59, 130, 246, 0.2)' : '0 10px 15px -3px rgba(0, 0, 0, 0.1)'
+        boxShadow: isEvolved 
+          ? `0 0 ${data.level * 5}px rgba(59, 130, 246, ${Math.min(0.5, data.level * 0.1)})` 
+          : '0 10px 15px -3px rgba(0, 0, 0, 0.1)',
+        borderColor: selected ? '#3b82f6' : isEvolved ? '#93c5fd' : '#e5e7eb'
       }}
-      className={`px-4 py-3 rounded-lg bg-white border-2 transition-all relative overflow-hidden ${selected ? 'border-blue-500 ring-2 ring-blue-200' : 'border-gray-200'}`}
+      className={`px-4 py-3 rounded-lg bg-white border-2 transition-all relative overflow-hidden ${selected ? 'ring-2 ring-blue-200' : ''}`}
     >
       {isEvolved && (
-        <div className="absolute top-0 right-0 p-1 bg-blue-500 text-white rounded-bl-lg">
-          <Zap size={10} className="animate-pulse" />
-        </div>
+        <motion.div 
+          animate={{ opacity: [0.5, 1, 0.5] }}
+          transition={{ duration: 2, repeat: Infinity }}
+          className="absolute top-0 right-0 p-1 bg-blue-500 text-white rounded-bl-lg z-10"
+        >
+          <Zap size={10} />
+        </motion.div>
+      )}
+
+      {isEvolved && (
+        <motion.div 
+          className="absolute inset-0 bg-blue-50/30 pointer-events-none"
+          animate={{ opacity: [0, 0.2, 0] }}
+          transition={{ duration: 3, repeat: Infinity }}
+        />
       )}
 
       <Handle type="target" position={Position.Left} className="w-3 h-3 bg-blue-500 border-2 border-white" />
