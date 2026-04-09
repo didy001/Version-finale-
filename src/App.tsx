@@ -23,6 +23,7 @@ import Sidebar from './components/Sidebar';
 import { StrategicDashboard } from './components/StrategicDashboard';
 import { SovereignCommand } from './components/SovereignCommand';
 import { getProactiveStrategy } from './services/geminiService';
+import { useSession } from './contexts/SessionContext';
 
 const nodeTypes = {
   custom: CustomNode,
@@ -36,6 +37,7 @@ const initialNodes: Node[] = [];
 const initialEdges: Edge[] = [];
 
 export default function App() {
+  const { activeSession } = useSession();
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -50,29 +52,29 @@ export default function App() {
   // Load logs
   const fetchLogs = useCallback(async () => {
     try {
-      const res = await axios.get('/api/logs');
+      const res = await axios.get('/api/logs', { params: { session_id: activeSession?.id } });
       setLogs(res.data);
     } catch (error) {
       console.error("Error loading logs:", error);
     }
-  }, []);
+  }, [activeSession]);
 
   // Load system status
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await axios.get('/api/system/status');
+      const res = await axios.get('/api/system/status', { params: { session_id: activeSession?.id } });
       setSystemStatus(res.data);
     } catch (error) {
       console.error("Error loading status:", error);
     }
-  }, []);
+  }, [activeSession]);
 
   // Load data from API
   const fetchData = useCallback(async () => {
     try {
       const [modulesRes, connectionsRes] = await Promise.all([
-        axios.get('/api/modules'),
-        axios.get('/api/connections')
+        axios.get('/api/modules', { params: { session_id: activeSession?.id } }),
+        axios.get('/api/connections', { params: { session_id: activeSession?.id } })
       ]);
       
       const loadedNodes = modulesRes.data.map((m: any) => ({
@@ -181,7 +183,15 @@ export default function App() {
     };
     setNodes((nds) => nds.concat(newNode));
     setSelectedNodeId(id);
-  }, [setNodes]);
+    
+    // Persist immediately to avoid 404 on optimization
+    axios.post('/api/modules', {
+      id,
+      position: newNode.position,
+      session_id: activeSession?.id || 'default',
+      ...newNode.data
+    });
+  }, [setNodes, activeSession]);
 
   const onUpdateNode = useCallback((id: string, newData: Partial<ModuleData>) => {
     setNodes((nds) =>
@@ -221,11 +231,12 @@ export default function App() {
       const modulesToSave = nodes.map(n => ({
         id: n.id,
         position: n.position,
+        session_id: activeSession?.id || 'default',
         ...n.data
       }));
       
       await Promise.all([
-        axios.post('/api/connections', edges),
+        axios.post('/api/connections', { edges, session_id: activeSession?.id || 'default' }),
         ...modulesToSave.map(m => axios.post('/api/modules', m))
       ]);
       

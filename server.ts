@@ -19,6 +19,15 @@ app.get("/api/health", (req, res) => {
 
 let db: any;
 
+function logSystemEvent(type: string, message: string, details: string | null = null, session_id: string = 'default') {
+  try {
+    db.prepare("INSERT INTO logs (type, message, details, session_id) VALUES (?, ?, ?, ?)")
+      .run(type, message, details, session_id);
+  } catch (error) {
+    console.error("Logging error:", error);
+  }
+}
+
 function initDb() {
   try {
     console.log("Initializing database at:", DB_FILE);
@@ -191,7 +200,60 @@ function initDb() {
         platform_ids TEXT, -- JSON array
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS platform_connectors (
+        platform TEXT PRIMARY KEY,
+        webhook_url TEXT,
+        api_key TEXT,
+        last_sync TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        description TEXT,
+        status TEXT DEFAULT 'active',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS todos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT,
+        task TEXT,
+        type TEXT, -- 'manual' or 'automated'
+        status TEXT DEFAULT 'pending',
+        details TEXT,
+        tool TEXT,
+        kpi_target TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
     `);
+
+    // Migration: Add session_id to existing tables if not present
+    const tablesToMigrate = [
+      'modules', 'connections', 'logs', 'finances', 'products', 
+      'contents', 'campaigns', 'market_analysis', 'customer_feedback'
+    ];
+
+    for (const table of tablesToMigrate) {
+      const info = db.prepare(`PRAGMA table_info(${table})`).all();
+      if (!info.find((col: any) => col.name === 'session_id')) {
+        console.log(`Migrating table ${table}: adding session_id`);
+        db.exec(`ALTER TABLE ${table} ADD COLUMN session_id TEXT`);
+      }
+    }
+
+    // Seed default session if none exists
+    const sessionCount = db.prepare("SELECT COUNT(*) as count FROM sessions").get().count;
+    if (sessionCount === 0) {
+      db.prepare("INSERT INTO sessions (id, name, description) VALUES (?, ?, ?)")
+        .run('default', 'Main Business', 'Default business session');
+      
+      // Update existing data to default session
+      for (const table of tablesToMigrate) {
+        db.prepare(`UPDATE ${table} SET session_id = 'default' WHERE session_id IS NULL`).run();
+      }
+    }
 
     // Seed Data if empty
     const moduleCount = db.prepare("SELECT COUNT(*) as count FROM modules").get().count;
@@ -210,8 +272,7 @@ function initDb() {
         payload: { event: 'ad_click', system: 'Realiter_EVO' }
       }));
       
-      db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-        .run('SYSTEM_INIT', 'Nexus de Croissance initialisé. En attente d\'évolution.');
+      logSystemEvent('SYSTEM_INIT', 'Nexus de Croissance initialisé. En attente d\'évolution.');
     }
 
     console.log("Database initialized successfully.");
@@ -222,10 +283,76 @@ function initDb() {
   return true;
 }
 
+// Session Endpoints
+app.get("/api/sessions", (req, res) => {
+  try {
+    const sessions = db.prepare("SELECT * FROM sessions").all();
+    res.json(sessions);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch sessions" });
+  }
+});
+
+app.post("/api/sessions", (req, res) => {
+  try {
+    const { id, name, description } = req.body;
+    db.prepare("INSERT INTO sessions (id, name, description) VALUES (?, ?, ?)")
+      .run(id || Date.now().toString(), name, description);
+    res.status(201).json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to create session" });
+  }
+});
+
+// Todo Endpoints
+app.get("/api/todos", (req, res) => {
+  try {
+    const { session_id } = req.query;
+    let todos;
+    if (session_id) {
+      todos = db.prepare("SELECT * FROM todos WHERE session_id = ? ORDER BY created_at DESC").all(session_id);
+    } else {
+      todos = db.prepare("SELECT * FROM todos ORDER BY created_at DESC").all();
+    }
+    res.json(todos);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch todos" });
+  }
+});
+
+app.post("/api/todos", (req, res) => {
+  try {
+    const { session_id, task, type, details, tool, kpi_target } = req.body;
+    db.prepare(`
+      INSERT INTO todos (session_id, task, type, details, tool, kpi_target)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(session_id, task, type || 'manual', details, tool, kpi_target);
+    res.status(201).json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to create todo" });
+  }
+});
+
+app.patch("/api/todos/:id", (req, res) => {
+  try {
+    const { status } = req.body;
+    db.prepare("UPDATE todos SET status = ? WHERE id = ?").run(status, req.params.id);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to update todo" });
+  }
+});
+
 // API Routes
 app.get("/api/modules", (req, res) => {
   try {
-    const modules = db.prepare("SELECT * FROM modules").all();
+    const { session_id } = req.query;
+    let modules;
+    if (session_id) {
+      modules = db.prepare("SELECT * FROM modules WHERE session_id = ?").all(session_id);
+    } else {
+      modules = db.prepare("SELECT * FROM modules").all();
+    }
     res.json(modules.map((m: any) => ({
       ...m,
       position: { x: m.position_x, y: m.position_y },
@@ -241,10 +368,10 @@ app.post("/api/modules", (req, res) => {
     const m = req.body;
     const id = m.id || Date.now().toString();
     const stmt = db.prepare(
-      `INSERT OR REPLACE INTO modules (id, name, type, input, process, output, kpi, tool, level, is_autonomous, position_x, position_y, data_history) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR REPLACE INTO modules (id, name, type, input, process, output, kpi, tool, level, is_autonomous, position_x, position_y, data_history, session_id) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    stmt.run(id, m.name, m.type || 'custom', m.input, m.process, m.output, m.kpi, m.tool, m.level || 1, m.is_autonomous ? 1 : 0, m.position?.x || 0, m.position?.y || 0, JSON.stringify(m.data_history || []));
+    stmt.run(id, m.name, m.type || 'custom', m.input, m.process, m.output, m.kpi, m.tool, m.level || 1, m.is_autonomous ? 1 : 0, m.position?.x || 0, m.position?.y || 0, JSON.stringify(m.data_history || []), m.session_id || 'default');
     res.status(201).json({ ...m, id });
   } catch (error) {
     res.status(500).json({ error: "Failed to save module" });
@@ -276,7 +403,13 @@ app.delete("/api/modules/:id", (req, res) => {
 
 app.get("/api/connections", (req, res) => {
   try {
-    const connections = db.prepare("SELECT * FROM connections").all();
+    const { session_id } = req.query;
+    let connections;
+    if (session_id) {
+      connections = db.prepare("SELECT * FROM connections WHERE session_id = ?").all(session_id);
+    } else {
+      connections = db.prepare("SELECT * FROM connections").all();
+    }
     res.json(connections.map((c: any) => {
       let trigger = { type: 'webhook', url: '', method: 'POST', payload: {} };
       try {
@@ -305,14 +438,15 @@ app.get("/api/connections", (req, res) => {
 
 app.post("/api/connections", (req, res) => {
   try {
-    const edges = req.body;
-    db.prepare("DELETE FROM connections").run();
-    const insert = db.prepare("INSERT INTO connections (id, source, target, label, trigger_config) VALUES (?, ?, ?, ?, ?)");
+    const { edges, session_id } = req.body;
+    const sid = session_id || 'default';
+    db.prepare("DELETE FROM connections WHERE session_id = ?").run(sid);
+    const insert = db.prepare("INSERT INTO connections (id, source, target, label, trigger_config, session_id) VALUES (?, ?, ?, ?, ?, ?)");
     
     const transaction = db.transaction((edges: any[]) => {
       for (const edge of edges) {
         const triggerConfig = edge.data?.trigger || { type: 'webhook', url: '', method: 'POST', payload: {} };
-        insert.run(edge.id, edge.source, edge.target, edge.label || '', JSON.stringify(triggerConfig));
+        insert.run(edge.id, edge.source, edge.target, edge.label || '', JSON.stringify(triggerConfig), sid);
       }
     });
     
@@ -327,7 +461,13 @@ app.post("/api/connections", (req, res) => {
 // Logs Endpoint
 app.get("/api/logs", (req, res) => {
   try {
-    const logs = db.prepare("SELECT * FROM logs ORDER BY timestamp DESC LIMIT 50").all();
+    const { session_id } = req.query;
+    let logs;
+    if (session_id) {
+      logs = db.prepare("SELECT * FROM logs WHERE session_id = ? ORDER BY timestamp DESC LIMIT 50").all(session_id);
+    } else {
+      logs = db.prepare("SELECT * FROM logs ORDER BY timestamp DESC LIMIT 50").all();
+    }
     res.json(logs);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch logs" });
@@ -376,7 +516,9 @@ app.post("/api/system/context", (req, res) => {
 
 app.get("/api/system/finances", (req, res) => {
   try {
-    const finances = db.prepare("SELECT * FROM finances ORDER BY id DESC LIMIT 1").get();
+    const { session_id } = req.query;
+    const sid = session_id || 'default';
+    const finances = db.prepare("SELECT * FROM finances WHERE session_id = ? ORDER BY id DESC LIMIT 1").get(sid);
     res.json(finances || { total_budget: 0, spent: 0, revenue: 0 });
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch finances" });
@@ -385,9 +527,9 @@ app.get("/api/system/finances", (req, res) => {
 
 app.post("/api/system/finances", (req, res) => {
   try {
-    const { total_budget, spent, revenue } = req.body;
-    db.prepare("INSERT INTO finances (total_budget, spent, revenue) VALUES (?, ?, ?)")
-      .run(total_budget, spent, revenue);
+    const { total_budget, spent, revenue, session_id } = req.body;
+    db.prepare("INSERT INTO finances (total_budget, spent, revenue, session_id) VALUES (?, ?, ?, ?)")
+      .run(total_budget, spent, revenue, session_id || 'default');
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: "Failed to save finances" });
@@ -449,8 +591,7 @@ app.post("/api/ai/plan_parallel", (req, res) => {
       };
     });
 
-    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-      .run("STRATEGY", `Raphael a planifié une orchestration parallèle pour: ${action}`, JSON.stringify(suggestions));
+    logSystemEvent("STRATEGY", `Raphael a planifié une orchestration parallèle pour: ${action}`, JSON.stringify(suggestions), req.body.session_id || 'default');
 
     res.json({
       actionId,
@@ -531,8 +672,7 @@ app.post("/api/ai/execute_parallel", async (req, res) => {
       results.push({ platform: suggestion.platform, success, error: !success ? resultData.error : null });
     }
 
-    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-      .run("EXECUTION", `Action Engine a exécuté le plan ${actionId}`, JSON.stringify(results));
+    logSystemEvent("EXECUTION", `Action Engine a exécuté le plan ${actionId}`, JSON.stringify(results), req.body.session_id || 'default');
 
     res.json({ success: true, results });
   } catch (error) {
@@ -544,8 +684,7 @@ app.post("/api/ai/execute_parallel", async (req, res) => {
 app.post("/api/ai/ask/log", async (req, res) => {
   try {
     const { prompt, response } = req.body;
-    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-      .run('AI_ASSISTANT', `Raphael a répondu à une requête (Frontend)`, response);
+    logSystemEvent('AI_ASSISTANT', `Raphael a répondu à une requête (Frontend)`, response, req.body.session_id || 'default');
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: "Failed to log AI response" });
@@ -616,8 +755,7 @@ app.post("/api/action/execute", async (req, res) => {
         .run(budget);
     }
 
-    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-      .run("EXECUTION", `Action Engine a exécuté une action directe: ${action}`, JSON.stringify({ moduleId, platform, success, error: !success ? (resultData as any).error : null }));
+    logSystemEvent("EXECUTION", `Action Engine a exécuté une action directe: ${action}`, JSON.stringify({ moduleId, platform, success, error: !success ? (resultData as any).error : null }), req.body.session_id || 'default');
 
     res.json({ success, actionId, kpiReal, todos: executionTodos, error: !success ? (resultData as any).error : null });
   } catch (error) {
@@ -633,8 +771,7 @@ app.post("/api/system/reallocate", (req, res) => {
     
     db.transaction(() => {
       // 1. Log the reallocation
-      db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-        .run('REALLOCATION', `Réallocation Souveraine: ${amount}€ transférés`, reason);
+      logSystemEvent('REALLOCATION', `Réallocation Souveraine: ${amount}€ transférés`, reason, req.body.session_id || 'default');
       
       // 2. Update budget tracker
       db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
@@ -643,8 +780,7 @@ app.post("/api/system/reallocate", (req, res) => {
         .run(to_module_id, amount, 'income');
         
       // 3. Update finances (spent doesn't change globally, but we track it)
-      db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-        .run('SYSTEM', `Cicatrisation terminée: Flux redirigé vers le module ${to_module_id}`);
+      logSystemEvent('SYSTEM', `Cicatrisation terminée: Flux redirigé vers le module ${to_module_id}`, null, req.body.session_id || 'default');
     })();
     
     res.json({ success: true });
@@ -725,8 +861,7 @@ app.post("/api/market/scan", (req, res) => {
       VALUES (?, ?, ?, ?, ?)
     `).run(niche, JSON.stringify(trends), 'Medium', kpiLeverage, 1);
     
-    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-      .run('MARKET_SCAN', `Scan manuel effectué pour la niche: ${niche}`);
+    logSystemEvent('MARKET_SCAN', `Scan manuel effectué pour la niche: ${niche}`, null, req.body.session_id || 'default');
       
     res.json({ id: result.lastInsertRowid, niche, trends, kpiLeverage });
   } catch (error) {
@@ -744,8 +879,7 @@ app.post("/api/product/design", (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(id, name, description, 8.5, 0.9, 'designed');
     
-    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-      .run('PRODUCT_DESIGN', `Nouveau concept produit créé: ${name}`);
+    logSystemEvent('PRODUCT_DESIGN', `Nouveau concept produit créé: ${name}`, null, req.body.session_id || 'default');
       
     res.json({ id, name, status: 'designed' });
   } catch (error) {
@@ -769,8 +903,7 @@ app.post("/api/content/generate", (req, res) => {
       VALUES (?, ?, ?, ?)
     `).run(id, productId, type, JSON.stringify(contentData));
     
-    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-      .run('CONTENT_GEN', `Assets générés pour le produit ${productId} (${platform})`);
+    logSystemEvent('CONTENT_GEN', `Assets générés pour le produit ${productId} (${platform})`, null, req.body.session_id || 'default');
       
     res.json({ id, contentData });
   } catch (error) {
@@ -871,8 +1004,7 @@ app.post("/api/modules/:id/optimize", (req, res) => {
     db.prepare("UPDATE modules SET level=?, process=?, data_history=? WHERE id=?")
       .run(newLevel, newProcess, JSON.stringify(history), req.params.id);
     
-    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-      .run('OPTIMIZATION', `Module ${module.name} optimized with KPI ${kpiValue}`, JSON.stringify({ oldLevel: module.level, newLevel, upgraded }));
+    logSystemEvent('OPTIMIZATION', `Module ${module.name} optimized with KPI ${kpiValue}`, JSON.stringify({ oldLevel: module.level, newLevel, upgraded }), module.session_id);
       
     res.json({ level: newLevel, process: newProcess, upgraded });
   } catch (error) {
@@ -905,10 +1037,11 @@ async function startServer() {
     setInterval(async () => {
       try {
         const modules = db.prepare('SELECT * FROM modules').all();
-        const finances = db.prepare("SELECT * FROM finances ORDER BY id DESC LIMIT 1").get() || { total_budget: 0, spent: 0, revenue: 0 };
 
         // AMBITIOUS AUTO-EVOLUTION
         for (const module of modules) {
+          const sid = module.session_id || 'default';
+          const finances = db.prepare("SELECT * FROM finances WHERE session_id = ? ORDER BY id DESC LIMIT 1").get(sid) || { total_budget: 0, spent: 0, revenue: 0 };
           const kpiValue = parseFloat(module.kpi?.match(/\d+/)?.[0] || '50');
 
           // 1. Auto-Evolution logic: Only if autonomous mode is ON
@@ -917,14 +1050,16 @@ async function startServer() {
             db.prepare('UPDATE modules SET level = ? WHERE id = ?')
               .run(newLevel, module.id);
             
-            db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-              .run('SYSTEM', `EVOLUTION_AUTO: ${module.name} élevé au LVL ${newLevel}`, `Raphael a détecté une performance optimale.`);
+            logSystemEvent('SYSTEM', `EVOLUTION_AUTO: ${module.name} élevé au LVL ${newLevel}`, `Raphael a détecté une performance optimale.`, sid);
+            
+            // Auto-complete related todos
+            db.prepare("UPDATE todos SET status = 'completed' WHERE session_id = ? AND task LIKE ? AND type = 'automated'")
+              .run(sid, `%${module.name}%`);
           }
 
           // 2. Neural Re-routing Simulation (Real Power)
           if (module.is_autonomous && kpiValue < 20 && Math.random() > 0.8) {
-            db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
-              .run('NEURAL_REPAIR', `RE-ROUTAGE: ${module.name} (KPI critique)`, `Raphael a redirigé le flux vers un module de secours.`);
+            logSystemEvent('NEURAL_REPAIR', `RE-ROUTAGE: ${module.name} (KPI critique)`, `Raphael a redirigé le flux vers un module de secours.`, sid);
           }
 
           // 3. Budget Consumption & Revenue Generation
@@ -935,25 +1070,27 @@ async function startServer() {
             // Logic based on module type
             if (module.type === 'product' && Math.random() > 0.6) {
               rev = Math.random() * 100 + 20;
-              db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-                .run('REVENUE', `Vente générée par le module Produit: ${module.name} (+${rev.toFixed(2)}€)`);
+              logSystemEvent('REVENUE', `Vente générée par le module Produit: ${module.name} (+${rev.toFixed(2)}€)`, null, sid);
+              
+              // Auto-complete revenue todos
+              db.prepare("UPDATE todos SET status = 'completed' WHERE session_id = ? AND (task LIKE '%vente%' OR task LIKE '%revenue%') AND type = 'automated'")
+                .run(sid);
             } else if (module.type === 'ads' || module.type === 'platform') {
               rev = Math.random() * 30;
               if (Math.random() > 0.8) {
-                 db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-                  .run('TRAFFIC', `Pic de trafic détecté via ${module.name}`);
+                logSystemEvent('TRAFFIC', `Pic de trafic détecté via ${module.name}`, null, sid);
               }
             }
 
             if (cost > 0 || rev > 0) {
-              db.prepare("INSERT INTO finances (total_budget, spent, revenue) VALUES (?, ?, ?)")
-                .run(finances.total_budget, finances.spent + cost, finances.revenue + rev);
+              db.prepare("INSERT INTO finances (total_budget, spent, revenue, session_id) VALUES (?, ?, ?, ?)")
+                .run(finances.total_budget, finances.spent + cost, finances.revenue + rev, sid);
               
-              db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
-                .run(module.id, cost, 'expense');
+              db.prepare("INSERT INTO budget_tracker (module_id, amount, type, session_id) VALUES (?, ?, ?, ?)")
+                .run(module.id, cost, 'expense', sid);
               if (rev > 0) {
-                db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
-                  .run(module.id, rev, 'income');
+                db.prepare("INSERT INTO budget_tracker (module_id, amount, type, session_id) VALUES (?, ?, ?, ?)")
+                  .run(module.id, rev, 'income', sid);
               }
             }
           }
@@ -963,17 +1100,18 @@ async function startServer() {
         if (Math.random() > 0.95) {
           const niches = ['SaaS AI', 'E-commerce Bio', 'Digital Nomads', 'Cybersecurity'];
           const niche = niches[Math.floor(Math.random() * niches.length)];
-          db.prepare("INSERT INTO market_analysis (niche, trends, competition_level, kpi_leverage) VALUES (?, ?, ?, ?)")
-            .run(niche, JSON.stringify({ demand: 'High', growth: '+24%' }), 'Medium', 8.5);
+          const sid = 'default';
+          db.prepare("INSERT INTO market_analysis (niche, trends, competition_level, kpi_leverage, session_id) VALUES (?, ?, ?, ?, ?)")
+            .run(niche, JSON.stringify({ demand: 'High', growth: '+24%' }), 'Medium', 8.5, sid);
           
-          db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
-            .run('MARKET_SCAN', `Nouvelle opportunité détectée: ${niche} (Levier: 8.5)`);
+          logSystemEvent('MARKET_SCAN', `Nouvelle opportunité détectée: ${niche} (Levier: 8.5)`, null, sid);
         }
 
         // 5. Customer Feedback Simulation (Phase 6)
         if (Math.random() > 0.9) {
-          db.prepare("INSERT INTO customer_feedback (customer_id, sentiment, message, category) VALUES (?, ?, ?, ?)")
-            .run(`CUST-${Math.floor(Math.random()*1000)}`, 'Positive', 'Excellent produit, très innovant.', 'Product');
+          const sid = 'default';
+          db.prepare("INSERT INTO customer_feedback (customer_id, sentiment, message, category, session_id) VALUES (?, ?, ?, ?, ?)")
+            .run(`CUST-${Math.floor(Math.random()*1000)}`, 'Positive', 'Excellent produit, très innovant.', 'Product', sid);
         }
 
       } catch (e) {

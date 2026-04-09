@@ -182,3 +182,55 @@ export const generateMarketingContent = async (product: any, platform: string) =
     return null;
   }
 };
+
+export const generateLaunchPlan = async (logEntry: string) => {
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: `Analyse ce log système et génère un plan d'action en 5 étapes et une TO-DO LIST bidirectionnelle (tâches manuelles pour l'utilisateur et tâches automatisées pour le système) basée sur cette information: "${logEntry}"`,
+      config: {
+        systemInstruction: "Tu es l'ActionPlanner de Realiter OS. Ta mission est de transformer des logs système en plans d'exécution concrets. Les tâches 'manual' sont pour l'utilisateur, les tâches 'automated' sont pour le système.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            product_name: { type: Type.STRING },
+            vision: { type: Type.STRING },
+            steps: { 
+              type: Type.ARRAY, 
+              items: { 
+                type: Type.OBJECT,
+                properties: {
+                  step: { type: Type.INTEGER },
+                  task: { type: Type.STRING },
+                  tool: { type: Type.STRING },
+                  kpi_target: { type: Type.STRING }
+                },
+                required: ["step", "task", "tool", "kpi_target"]
+              } 
+            },
+            todos: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  task: { type: Type.STRING },
+                  type: { type: Type.STRING, enum: ["manual", "automated"] },
+                  details: { type: Type.STRING },
+                  tool: { type: Type.STRING },
+                  kpi_target: { type: Type.STRING }
+                },
+                required: ["task", "type", "details"]
+              }
+            }
+          },
+          required: ["product_name", "vision", "steps", "todos"]
+        }
+      }
+    });
+    return JSON.parse(response.text || "{}");
+  } catch (error) {
+    console.error("Launch Plan Error:", error);
+    return null;
+  }
+};

@@ -5,7 +5,7 @@ import {
   Activity, ShieldCheck, Cpu, Globe, ArrowUpRight,
   Terminal, BarChart3, Layers, Power, Search,
   Package, FileText, MessageSquare, Lightbulb,
-  Settings
+  Settings, X, ListTodo, LayoutGrid, Briefcase
 } from 'lucide-react';
 import axios from 'axios';
 import { 
@@ -13,20 +13,32 @@ import {
   getProactiveStrategy, 
   analyzeMarket, 
   designProduct, 
-  generateMarketingContent 
+  generateMarketingContent,
+  generateLaunchPlan
 } from '../services/geminiService';
 import { toast } from 'sonner';
 
 import { PlatformManager } from './PlatformManager';
+import { useSession } from '../contexts/SessionContext';
+import { SessionManager } from './SessionManager';
+import { TodoManager } from './TodoManager';
 
 export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
+  const { activeSession } = useSession();
   const [finances, setFinances] = useState({ total_budget: 0, spent: 0, revenue: 0 });
   const [status, setStatus] = useState<any>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [levers, setLevers] = useState<any[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showPlatformManager, setShowPlatformManager] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'market' | 'product' | 'content' | 'crm' | 'innovation'>('overview');
+  const [showSessionManager, setShowSessionManager] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'market' | 'product' | 'content' | 'crm' | 'innovation' | 'todos'>('overview');
+  const [todoView, setTodoView] = useState<'session' | 'global'>('session');
+
+  // Log Action State
+  const [selectedLog, setSelectedLog] = useState<any>(null);
+  const [launchPlan, setLaunchPlan] = useState<any>(null);
+  const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
 
   // Phase 1: Market Analysis State
   const [marketAnalysis, setMarketAnalysis] = useState<any[]>([]);
@@ -42,17 +54,18 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
     fetchData();
     const interval = setInterval(fetchData, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [activeSession]);
 
   const fetchData = async () => {
     try {
+      const params = { session_id: activeSession?.id };
       const [finRes, statRes, logRes, marketRes, prodRes, feedRes] = await Promise.all([
-        axios.get('/api/system/finances'),
-        axios.get('/api/system/status'),
-        axios.get('/api/logs'),
-        axios.get('/api/market/analysis'),
-        axios.get('/api/modules'),
-        axios.get('/api/crm/feedback')
+        axios.get('/api/system/finances', { params }),
+        axios.get('/api/system/status', { params }),
+        axios.get('/api/logs', { params }),
+        axios.get('/api/market/analysis', { params }),
+        axios.get('/api/modules', { params }),
+        axios.get('/api/crm/feedback', { params })
       ]);
       setFinances(finRes.data);
       setStatus(statRes.data);
@@ -111,6 +124,37 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
     }
   };
 
+  const handleLogClick = async (log: any) => {
+    setSelectedLog(log);
+    setLaunchPlan(null);
+  };
+
+  const handleGeneratePlanFromLog = async () => {
+    if (!selectedLog) return;
+    setIsGeneratingPlan(true);
+    try {
+      const plan = await generateLaunchPlan(`${selectedLog.type}: ${selectedLog.message}`);
+      setLaunchPlan(plan);
+      
+      // Save generated todos to database
+      if (plan && plan.todos) {
+        await Promise.all(plan.todos.map((todo: any) => 
+          axios.post('/api/todos', {
+            ...todo,
+            session_id: activeSession?.id || 'default'
+          })
+        ));
+        toast.success("Plan et To-Do List générés.");
+      } else {
+        toast.success("Plan de lancement généré.");
+      }
+    } catch (error) {
+      console.error("Plan generation error:", error);
+      toast.error("Erreur lors de la génération du plan.");
+    }
+    setIsGeneratingPlan(false);
+  };
+
   const roi = finances.spent > 0 ? ((finances.revenue - finances.spent) / finances.spent * 100).toFixed(1) : 0;
 
   return (
@@ -128,16 +172,24 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
           </div>
           <div className="h-4 w-px bg-white/10" />
           <div className="flex gap-6">
-            <div className="flex flex-col">
-              <span className="mono-label">System Status</span>
-              <span className="text-[10px] font-bold flex items-center gap-2">
-                <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-                NOMINAL / RAPHAEL V3.0
+            <div 
+              onClick={() => setShowSessionManager(true)}
+              className="flex flex-col cursor-pointer group"
+            >
+              <span className="mono-label group-hover:text-blue-400 transition-colors flex items-center gap-1">
+                <Briefcase size={8} /> Active Session
+              </span>
+              <span className="text-[10px] font-bold flex items-center gap-2 group-hover:text-white">
+                <span className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-pulse" />
+                {activeSession?.name || 'INITIALIZING...'}
               </span>
             </div>
             <div className="flex flex-col">
-              <span className="mono-label">Neural Load</span>
-              <span className="text-[10px] font-bold text-blue-400">24.4 GFLOPS</span>
+              <span className="mono-label">System Status</span>
+              <span className="text-[10px] font-bold flex items-center gap-2">
+                <span className="w-1.5 h-1.5 bg-green-500 rounded-full" />
+                NOMINAL / RAPHAEL V3.0
+              </span>
             </div>
           </div>
         </div>
@@ -168,6 +220,7 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
             { id: 'content', icon: FileText },
             { id: 'crm', icon: MessageSquare },
             { id: 'innovation', icon: Lightbulb },
+            { id: 'todos', icon: ListTodo },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -320,10 +373,14 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
                     <span className="mono-label mb-6 block">Reality Bridge</span>
                     <div className="flex-1 font-mono text-[9px] space-y-3 overflow-y-auto scrollbar-hide">
                       {logs.map((log, i) => (
-                        <div key={i} className="flex gap-3 border-l border-white/5 pl-3">
+                        <div 
+                          key={i} 
+                          onClick={() => handleLogClick(log)}
+                          className="flex gap-3 border-l border-white/5 pl-3 cursor-pointer hover:bg-white/5 transition-colors py-1 group"
+                        >
                           <span className="text-white/20">[{new Date(log.timestamp).toLocaleTimeString()}]</span>
                           <span className={log.type.includes('ERROR') ? 'text-red-500' : 'text-blue-400'}>{log.type}</span>
-                          <span className="text-white/60">{log.message}</span>
+                          <span className="text-white/60 group-hover:text-white transition-colors">{log.message}</span>
                         </div>
                       ))}
                       <div className="animate-pulse text-blue-500">_</div>
@@ -403,6 +460,49 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
                 </div>
               </div>
             )}
+
+            {activeTab === 'todos' && (
+              <div className="grid grid-cols-12 gap-8">
+                <div className="col-span-12 lg:col-span-8 sovereign-panel p-8">
+                  <div className="flex items-center justify-between mb-8">
+                    <span className="mono-label">Neural Action Directives</span>
+                    <div className="flex border border-white/10 p-1">
+                      <button 
+                        onClick={() => setTodoView('session')}
+                        className={`px-3 py-1 text-[8px] font-bold uppercase tracking-widest transition-all ${todoView === 'session' ? 'bg-blue-600 text-white' : 'text-white/40 hover:text-white'}`}
+                      >
+                        Session
+                      </button>
+                      <button 
+                        onClick={() => setTodoView('global')}
+                        className={`px-3 py-1 text-[8px] font-bold uppercase tracking-widest transition-all ${todoView === 'global' ? 'bg-blue-600 text-white' : 'text-white/40 hover:text-white'}`}
+                      >
+                        Global
+                      </button>
+                    </div>
+                  </div>
+                  <TodoManager global={todoView === 'global'} />
+                </div>
+                <div className="col-span-12 lg:col-span-4 space-y-8">
+                  <div className="sovereign-panel p-8 bg-blue-600/5 border-blue-500/20">
+                    <h3 className="font-display text-lg font-bold text-white mb-4 uppercase tracking-tight">Raphael Guidance</h3>
+                    <p className="text-[11px] text-white/60 leading-relaxed font-mono">
+                      "Les tâches automatisées sont prêtes pour l'Action Engine. Les tâches manuelles requièrent votre validation souveraine pour maintenir l'alignement stratégique."
+                    </p>
+                    <button className="mt-6 w-full py-3 bg-white/5 hover:bg-white/10 text-[9px] font-bold uppercase tracking-widest transition-all">
+                      Expand Strategy
+                    </button>
+                  </div>
+                  <div className="sovereign-panel p-8">
+                    <h3 className="mono-label mb-4">Global Progress</h3>
+                    <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                      <div className="h-full bg-blue-500 w-1/3" />
+                    </div>
+                    <div className="mt-2 text-[9px] font-mono text-white/20">33% OF SESSION OBJECTIVES MET</div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -456,6 +556,109 @@ export const SovereignCommand = ({ onBack }: { onBack: () => void }) => {
               className="relative z-10 w-full max-w-4xl sovereign-panel shadow-2xl"
             >
               <PlatformManager onClose={() => setShowPlatformManager(false)} />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Session Manager Modal */}
+      <AnimatePresence>
+        {showSessionManager && (
+          <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowSessionManager(false)}
+              className="absolute inset-0 bg-black/90 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.98, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, y: 10 }}
+              className="relative z-10 w-full max-w-4xl"
+            >
+              <SessionManager onClose={() => setShowSessionManager(false)} />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Selected Log Action Modal */}
+      <AnimatePresence>
+        {selectedLog && (
+          <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedLog(null)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
+              className="relative z-10 w-full max-w-2xl bg-[#0a0a0a] border border-white/10 p-8 shadow-2xl"
+            >
+              <div className="flex justify-between items-start mb-6">
+                <div>
+                  <span className="mono-label text-blue-400 mb-2 block">Neural_Log_Analysis</span>
+                  <h3 className="font-display text-xl font-bold uppercase tracking-tight text-white">{selectedLog.type}</h3>
+                </div>
+                <button onClick={() => setSelectedLog(null)} className="text-white/20 hover:text-white transition-colors">
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="p-4 bg-white/[0.02] border border-white/5 font-mono text-xs text-white/60 mb-8 italic">
+                "{selectedLog.message}"
+              </div>
+
+              {!launchPlan ? (
+                <button 
+                  onClick={handleGeneratePlanFromLog}
+                  disabled={isGeneratingPlan}
+                  className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-[10px] font-bold uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-3"
+                >
+                  {isGeneratingPlan ? <Activity size={16} className="animate-spin" /> : <Brain size={16} />}
+                  Convert to Launch Plan
+                </button>
+              ) : (
+                <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <div className="border-l-2 border-blue-500 pl-4">
+                    <h4 className="text-blue-400 font-display font-bold uppercase tracking-tighter text-lg">{launchPlan.product_name}</h4>
+                    <p className="text-[11px] text-white/40 italic mt-1">{launchPlan.vision}</p>
+                  </div>
+                  
+                  <div className="space-y-3">
+                    {launchPlan.steps.map((step: any, i: number) => (
+                      <div key={i} className="flex gap-4 p-3 bg-white/[0.01] border border-white/5 hover:bg-white/[0.03] transition-all">
+                        <div className="w-6 h-6 bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-[10px] font-bold text-blue-400 shrink-0">
+                          {step.step}
+                        </div>
+                        <div className="flex-1">
+                          <div className="text-[11px] font-bold text-white uppercase tracking-tight mb-1">{step.task}</div>
+                          <div className="flex gap-4">
+                            <span className="text-[9px] text-white/20 uppercase font-bold">Tool: <span className="text-blue-400/60">{step.tool}</span></span>
+                            <span className="text-[9px] text-white/20 uppercase font-bold">Target: <span className="text-green-400/60">{step.kpi_target}</span></span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button 
+                    onClick={() => {
+                      toast.success("Plan d'action synchronisé avec l'Action Engine.");
+                      setSelectedLog(null);
+                    }}
+                    className="w-full py-4 border border-blue-500/30 hover:bg-blue-500/10 text-blue-400 text-[10px] font-bold uppercase tracking-[0.2em] transition-all"
+                  >
+                    Deploy to Action Engine
+                  </button>
+                </div>
+              )}
             </motion.div>
           </div>
         )}

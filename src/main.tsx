@@ -2,6 +2,7 @@ import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { SessionProvider } from './contexts/SessionContext.tsx';
 
 // Suppress ResizeObserver loop limit exceeded error
 const resizeObserverError = 'ResizeObserver loop completed with undelivered notifications.';
@@ -15,6 +16,8 @@ window.addEventListener('error', (e) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <SessionProvider>
+      <App />
+    </SessionProvider>
   </StrictMode>,
 );
