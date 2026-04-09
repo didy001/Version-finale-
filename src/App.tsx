@@ -13,13 +13,16 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import axios from 'axios';
-import { Zap, Brain, ShieldCheck, Target, Trash2 } from 'lucide-react';
+import { Zap, Brain, ShieldCheck, Target, Trash2, Globe, Cpu, Activity } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
+import { motion, AnimatePresence } from 'framer-motion';
 
 import CustomNode, { ModuleData, ModuleType } from './components/CustomNode';
 import CustomEdge from './components/CustomEdge';
 import Sidebar from './components/Sidebar';
 import { StrategicDashboard } from './components/StrategicDashboard';
+import { SovereignCommand } from './components/SovereignCommand';
+import { getProactiveStrategy } from './services/geminiService';
 
 const nodeTypes = {
   custom: CustomNode,
@@ -40,6 +43,8 @@ export default function App() {
   const [logs, setLogs] = useState<any[]>([]);
   const [systemStatus, setSystemStatus] = useState<any>(null);
   const [showStrategic, setShowStrategic] = useState(false);
+  const [viewMode, setViewMode] = useState<'neural' | 'sovereign'>('sovereign');
+  const [strategicPulse, setStrategicPulse] = useState<any>(null);
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
 
   // Load logs
@@ -106,11 +111,27 @@ export default function App() {
     fetchData();
     fetchLogs();
     fetchStatus();
+    
+    // Proactive Strategy Pulse every 60 seconds
+    const pulseInterval = setInterval(async () => {
+      const strategy = await getProactiveStrategy();
+      if (strategy && strategy.title) {
+        setStrategicPulse(strategy);
+        toast.info(`Raphael a identifié un levier : ${strategy.title}`, {
+          icon: <Brain className="text-purple-400" />,
+          duration: 10000
+        });
+      }
+    }, 60000);
+
     const interval = setInterval(() => {
       fetchLogs();
       fetchStatus();
     }, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      clearInterval(pulseInterval);
+    };
   }, [fetchData, fetchLogs, fetchStatus]);
 
   const onConnect = useCallback(
@@ -310,80 +331,142 @@ export default function App() {
   const selectedEdge = edges.find((e) => e.id === selectedEdgeId) || null;
 
   return (
-    <div className="flex h-screen w-screen bg-gray-950 overflow-hidden font-sans text-white">
-      <div className="flex-1 relative" ref={reactFlowWrapper}>
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onNodeClick={onNodeClick}
-          onEdgeClick={onEdgeClick}
-          onPaneClick={onPaneClick}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          fitView
-          className="bg-slate-950"
-        >
-          <Background color="#1e293b" gap={20} />
-          <Controls />
-          <Panel position="top-left" className="bg-gray-900/80 backdrop-blur-md p-4 rounded-xl border border-white/10 shadow-2xl">
-            <h1 className="text-xl font-black text-white tracking-tighter flex items-center gap-2">
-              <Zap className="text-yellow-400 w-5 h-5" />
-              REALITER <span className="text-blue-500">EVO</span>
-            </h1>
-            <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-1">Living System Orchestrator</p>
-            
-            {systemStatus && (
-              <div className="mt-4 pt-4 border-t border-white/5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-[10px] font-bold text-blue-400">
-                    <Brain size={12} className="animate-pulse" />
-                    GREAT SAGE: {systemStatus.status}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-ping" />
-                    <span className="text-[8px] font-bold text-green-500 uppercase">Heartbeat</span>
-                  </div>
-                </div>
-                <div className="text-[9px] text-gray-400 italic max-w-[180px]">
-                  "{systemStatus.last_event}"
-                </div>
-                
+    <div className="flex h-screen w-screen bg-gray-950 overflow-hidden font-sans text-white selection:bg-blue-500/30">
+      {viewMode === 'sovereign' ? (
+        <div className="flex-1 relative overflow-y-auto scrollbar-hide">
+          <SovereignCommand onBack={() => setViewMode('neural')} />
+        </div>
+      ) : (
+        <div className="flex-1 relative" ref={reactFlowWrapper}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={onNodeClick}
+            onEdgeClick={onEdgeClick}
+            onPaneClick={onPaneClick}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            fitView
+            className="bg-slate-950"
+          >
+            <Background color="#1e293b" gap={20} />
+            <Controls />
+            <Panel position="top-left" className="bg-[#0a0a0a] border border-white/10 p-6 shadow-2xl min-w-[240px]">
+              <h1 className="font-display text-xl font-bold text-white tracking-tighter flex items-center gap-3">
+                <Zap className="text-blue-500 w-5 h-5" />
+                REALITER <span className="text-blue-500">OS</span>
+              </h1>
+              <p className="mono-label mt-2">Sovereign Intelligence Layer</p>
+              
+              <div className="flex gap-2 mt-6">
                 <button 
-                  onClick={() => setShowStrategic(true)}
-                  className="w-full mt-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[10px] font-black uppercase transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20"
+                  onClick={() => setViewMode('sovereign')}
+                  className="flex-1 py-3 border border-white/10 hover:bg-white/5 text-[10px] font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-2"
                 >
-                  <Target size={12} />
-                  Ouvrir Oracle Mode
+                  <Cpu size={12} /> Command Center
                 </button>
               </div>
-            )}
-          </Panel>
 
-          <Panel position="bottom-left" className="w-80 max-h-48 overflow-y-auto bg-gray-900/90 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-2xl text-[10px] m-4">
-            <h3 className="font-bold text-blue-400 uppercase tracking-widest mb-2 flex items-center gap-2">
-              <span className="w-2 h-2 bg-blue-500 rounded-full animate-pulse" />
-              System Logs (Real-time)
-            </h3>
-            <div className="space-y-1">
-              {logs.length === 0 && <p className="text-gray-600 italic">No events recorded yet...</p>}
-              {logs.map((log) => (
-                <div key={log.id} className="border-l-2 border-gray-700 pl-2 py-1">
-                  <span className="text-gray-500">[{new Date(log.timestamp).toLocaleTimeString()}]</span>{' '}
-                  <span className={`font-bold ${
-                    log.type.includes('ERROR') ? 'text-red-400' : 
-                    log.type === 'OPTIMIZATION' ? 'text-yellow-400' : 'text-green-400'
-                  }`}>
-                    {log.type}
-                  </span>: {log.message}
+              {systemStatus && (
+                <div className="mt-6 pt-6 border-t border-white/5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-[10px] font-bold text-blue-400 uppercase tracking-widest">
+                      <div className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-pulse" />
+                      Raphael: {systemStatus.status}
+                    </div>
+                  </div>
+                  <button 
+                    onClick={() => setShowStrategic(true)}
+                    className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+                  >
+                    <Target size={12} />
+                    Invoke Oracle
+                  </button>
                 </div>
-              ))}
+              )}
+            </Panel>
+
+            <Panel position="bottom-left" className="w-80 max-h-48 overflow-y-auto bg-[#0a0a0a] border border-white/10 p-4 shadow-2xl m-6">
+              <h3 className="mono-label text-blue-400 mb-3 flex items-center gap-2">
+                <Activity size={12} />
+                Neural_Logs
+              </h3>
+              <div className="space-y-2 font-mono text-[9px]">
+                {logs.length === 0 && <p className="text-white/20 italic">Awaiting synaptic transmission...</p>}
+                {logs.map((log) => (
+                  <div key={log.id} className="border-l border-white/10 pl-3 py-1">
+                    <span className="text-white/20">[{new Date(log.timestamp).toLocaleTimeString()}]</span>{' '}
+                    <span className={`font-bold ${
+                      log.type.includes('ERROR') ? 'text-red-500' : 
+                      log.type === 'OPTIMIZATION' ? 'text-blue-400' : 'text-green-500'
+                    }`}>
+                      {log.type}
+                    </span> <span className="text-white/60">{log.message}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </ReactFlow>
+        </div>
+      )}
+
+      {/* Strategic Pulse Overlay */}
+      <AnimatePresence>
+        {strategicPulse && (
+          <motion.div 
+            initial={{ opacity: 0, y: 50, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[1000] w-full max-w-2xl"
+          >
+            <div className="bg-[#0a0a0a] border border-blue-500/30 p-8 shadow-[0_0_50px_rgba(59,130,246,0.1)] relative overflow-hidden">
+              <div className="absolute top-0 right-0 p-6 opacity-5 pointer-events-none">
+                <Brain size={100} />
+              </div>
+              <div className="flex items-center gap-4 mb-6">
+                <div className={`px-3 py-1 border text-[9px] font-bold uppercase tracking-[0.2em] ${
+                  strategicPulse.urgency === 'P1' ? 'border-red-500 text-red-500 bg-red-500/5' : 
+                  strategicPulse.urgency === 'P2' ? 'border-blue-500 text-blue-500 bg-blue-500/5' : 'border-white/20 text-white/40'
+                }`}>
+                  {strategicPulse.urgency}_PRIORITY
+                </div>
+                <h4 className="font-display text-xl font-bold uppercase tracking-tighter text-white">
+                  {strategicPulse.title}
+                </h4>
+              </div>
+              <p className="text-[11px] text-white/40 mb-8 leading-relaxed font-mono italic border-l border-white/10 pl-4">
+                "{strategicPulse.analysis}"
+              </p>
+              <div className="flex items-center justify-between gap-6">
+                <div className="flex-1 p-4 border border-white/5 bg-white/[0.02]">
+                  <div className="mono-label !text-[8px] mb-2">Recommended_Action</div>
+                  <div className="text-[11px] font-bold text-blue-400 uppercase tracking-tight">{strategicPulse.action}</div>
+                </div>
+                <div className="flex gap-3">
+                  <button 
+                    onClick={() => setStrategicPulse(null)}
+                    className="px-6 py-3 border border-white/10 hover:bg-white/5 text-[10px] font-bold uppercase tracking-widest transition-all"
+                  >
+                    Dismiss
+                  </button>
+                  <button 
+                    onClick={() => {
+                      setShowStrategic(true);
+                      setStrategicPulse(null);
+                    }}
+                    className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold uppercase tracking-widest transition-all shadow-[0_0_20px_rgba(59,130,246,0.3)]"
+                  >
+                    Invoke Oracle
+                  </button>
+                </div>
+              </div>
             </div>
-          </Panel>
-        </ReactFlow>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <Sidebar
         selectedNode={selectedNode}

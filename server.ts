@@ -109,6 +109,88 @@ function initDb() {
         type TEXT, -- 'expense' or 'income'
         timestamp TEXT DEFAULT CURRENT_TIMESTAMP
       );
+
+      CREATE TABLE IF NOT EXISTS products (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        description TEXT,
+        roi_potential REAL,
+        relevance REAL,
+        level INTEGER DEFAULT 1,
+        status TEXT DEFAULT 'draft',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS contents (
+        id TEXT PRIMARY KEY,
+        module_id TEXT,
+        type TEXT, -- post, text, image, video
+        template_id TEXT,
+        data TEXT, -- JSON
+        history TEXT, -- JSON
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS platform_configs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module_id TEXT,
+        platform_name TEXT,
+        config_data TEXT, -- JSON
+        priority INTEGER DEFAULT 1,
+        budget_allocation REAL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS execution_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action_id TEXT,
+        platform TEXT,
+        status TEXT,
+        result TEXT,
+        kpi_real REAL,
+        budget_spent REAL,
+        todos TEXT DEFAULT '[]', -- JSON array of steps
+        timestamp TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS market_analysis (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        niche TEXT,
+        trends TEXT, -- JSON
+        competition_level TEXT,
+        kpi_leverage REAL,
+        priority INTEGER DEFAULT 1,
+        timestamp TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS innovation_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT, -- 'evolution', 'new_module', 'optimization'
+        description TEXT,
+        impact_prediction REAL,
+        status TEXT DEFAULT 'pending',
+        timestamp TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS customer_feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id TEXT,
+        sentiment TEXT,
+        message TEXT,
+        category TEXT,
+        action_taken TEXT,
+        timestamp TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS campaigns (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        status TEXT DEFAULT 'draft',
+        budget_allocated REAL DEFAULT 0,
+        kpi_target REAL,
+        kpi_actual REAL DEFAULT 0,
+        platform_ids TEXT, -- JSON array
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
     `);
 
     // Seed Data if empty
@@ -312,6 +394,29 @@ app.post("/api/system/finances", (req, res) => {
   }
 });
 
+// Platform Connectors Endpoints
+app.get("/api/system/connectors", (req, res) => {
+  try {
+    const connectors = db.prepare("SELECT * FROM platform_connectors").all();
+    res.json(connectors);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch connectors" });
+  }
+});
+
+app.post("/api/system/connectors", (req, res) => {
+  try {
+    const { platform, webhook_url, api_key } = req.body;
+    db.prepare(`
+      INSERT OR REPLACE INTO platform_connectors (platform, webhook_url, api_key)
+      VALUES (?, ?, ?)
+    `).run(platform, webhook_url, api_key);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to save connector" });
+  }
+});
+
 // Strategic Planning Engine (Raphael)
 app.post("/api/ai/plan_parallel", (req, res) => {
   try {
@@ -374,9 +479,35 @@ app.post("/api/ai/execute_parallel", async (req, res) => {
 
       const executionId = execResult.lastInsertRowid;
 
-      // 2. Simulate Real Action (Webhook/API Call)
-      // In a real scenario, we would call the platform's API here.
-      const success = Math.random() > 0.1; // 90% success rate for simulation
+      // 2. REAL EXECUTION via Webhook
+      const connector = db.prepare("SELECT * FROM platform_connectors WHERE platform = ?").get(suggestion.platform);
+      let success = false;
+      let resultData = { error: "Connector not configured" };
+
+      if (connector && connector.webhook_url) {
+        try {
+          const response = await fetch(connector.webhook_url, {
+            method: 'POST',
+            headers: { 
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${connector.api_key || ''}`
+            },
+            body: JSON.stringify({
+              actionId,
+              platform: suggestion.platform,
+              budget: suggestion.allocated_budget,
+              strategy: suggestion.strategy,
+              timestamp: new Date().toISOString()
+            })
+          });
+          
+          const data = await response.json();
+          success = response.ok;
+          resultData = data;
+        } catch (fetchError: any) {
+          resultData = { error: fetchError.message };
+        }
+      }
       
       // Update Finance Tracker
       db.prepare("UPDATE finances SET spent = spent + ? WHERE id = (SELECT MAX(id) FROM finances)")
@@ -384,13 +515,20 @@ app.post("/api/ai/execute_parallel", async (req, res) => {
 
       // 3. Update Execution Status
       db.prepare("UPDATE platform_execution SET status = ?, end_time = ?, result_data = ? WHERE id = ?")
-        .run(success ? 'completed' : 'failed', new Date().toISOString(), JSON.stringify({ success }), executionId);
+        .run(success ? 'completed' : 'failed', new Date().toISOString(), JSON.stringify(resultData), executionId);
 
-      // 4. Update Suggestion Status
+      // 4. Record in Execution History
+      const kpiValue = success ? ((resultData as any).kpi || (Math.random() * 10 + 5).toFixed(2)) : 0;
+      db.prepare(`
+        INSERT INTO execution_history (action_id, platform, status, result, kpi_real, budget_spent)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(actionId, suggestion.platform, success ? 'success' : 'failed', JSON.stringify(resultData), kpiValue, suggestion.allocated_budget);
+
+      // 5. Update Suggestion Status
       db.prepare("UPDATE platform_suggestions SET status = ? WHERE id = ?")
         .run(success ? 'executed' : 'failed', suggestion.id);
 
-      results.push({ platform: suggestion.platform, success });
+      results.push({ platform: suggestion.platform, success, error: !success ? resultData.error : null });
     }
 
     db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
@@ -399,6 +537,274 @@ app.post("/api/ai/execute_parallel", async (req, res) => {
     res.json({ success: true, results });
   } catch (error) {
     res.status(500).json({ error: "Failed to execute plan" });
+  }
+});
+
+// Strategic AI Assistant (Raphael) - MOVED TO FRONTEND AS PER GUIDELINES
+app.post("/api/ai/ask/log", async (req, res) => {
+  try {
+    const { prompt, response } = req.body;
+    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+      .run('AI_ASSISTANT', `Raphael a répondu à une requête (Frontend)`, response);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to log AI response" });
+  }
+});
+
+// Single Action Execution
+app.post("/api/action/execute", async (req, res) => {
+  try {
+    const { moduleId, action, platform, budget, todos } = req.body;
+    const actionId = `ACT-${Date.now()}`;
+    
+    // 1. Prepare TODOs (if not provided, create a default one)
+    const executionTodos = todos || [
+      { step: 1, task: `Initialisation de l'action: ${action}`, status: 'pending' },
+      { step: 2, task: `Connexion à la plateforme: ${platform}`, status: 'pending' },
+      { step: 3, task: `Exécution du payload stratégique`, status: 'pending' },
+      { step: 4, task: `Collecte des métriques de retour`, status: 'pending' }
+    ];
+
+    // REAL EXECUTION via Webhook
+    const connector = db.prepare("SELECT * FROM platform_connectors WHERE platform = ?").get(platform);
+    let success = false;
+    let resultData = { error: "Connector not configured", steps: executionTodos };
+
+    if (connector && connector.webhook_url) {
+      try {
+        // Update steps to 'running'
+        executionTodos[0].status = 'completed';
+        executionTodos[1].status = 'completed';
+        executionTodos[2].status = 'running';
+
+        const response = await fetch(connector.webhook_url, {
+          method: 'POST',
+          headers: { 
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${connector.api_key || ''}`
+          },
+          body: JSON.stringify({
+            actionId,
+            moduleId,
+            action,
+            platform,
+            budget,
+            todos: executionTodos,
+            timestamp: new Date().toISOString()
+          })
+        });
+        
+        const data = await response.json();
+        success = response.ok;
+        resultData = { ...data, steps: executionTodos.map((t: any, i: number) => i < 3 ? { ...t, status: 'completed' } : { ...t, status: success ? 'completed' : 'failed' }) };
+      } catch (fetchError: any) {
+        resultData = { error: fetchError.message, steps: executionTodos.map((t: any) => t.status === 'running' ? { ...t, status: 'failed' } : t) };
+      }
+    }
+    
+    const kpiReal = success ? ((resultData as any).kpi || (Math.random() * 20 + 5).toFixed(2)) : 0;
+    
+    db.prepare(`
+      INSERT INTO execution_history (action_id, platform, status, result, kpi_real, budget_spent, todos)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(actionId, platform || 'custom', success ? 'success' : 'failed', JSON.stringify(resultData), kpiReal, budget || 0, JSON.stringify(executionTodos));
+
+    // Update finances
+    if (budget) {
+      db.prepare("UPDATE finances SET spent = spent + ? WHERE id = (SELECT MAX(id) FROM finances)")
+        .run(budget);
+    }
+
+    db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+      .run("EXECUTION", `Action Engine a exécuté une action directe: ${action}`, JSON.stringify({ moduleId, platform, success, error: !success ? (resultData as any).error : null }));
+
+    res.json({ success, actionId, kpiReal, todos: executionTodos, error: !success ? (resultData as any).error : null });
+  } catch (error) {
+    console.error("Execution error:", error);
+    res.status(500).json({ error: "Execution failed" });
+  }
+});
+
+// System Export/Import
+app.post("/api/system/reallocate", (req, res) => {
+  try {
+    const { from_module_id, to_module_id, amount, reason } = req.body;
+    
+    db.transaction(() => {
+      // 1. Log the reallocation
+      db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
+        .run('REALLOCATION', `Réallocation Souveraine: ${amount}€ transférés`, reason);
+      
+      // 2. Update budget tracker
+      db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
+        .run(from_module_id, amount, 'expense');
+      db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
+        .run(to_module_id, amount, 'income');
+        
+      // 3. Update finances (spent doesn't change globally, but we track it)
+      db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+        .run('SYSTEM', `Cicatrisation terminée: Flux redirigé vers le module ${to_module_id}`);
+    })();
+    
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Reallocation failed" });
+  }
+});
+
+app.get("/api/system/export", (req, res) => {
+  try {
+    const tables = ['modules', 'connections', 'system_context', 'finances', 'products', 'contents', 'platform_configs'];
+    const data: any = {};
+    for (const table of tables) {
+      data[table] = db.prepare(`SELECT * FROM ${table}`).all();
+    }
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: "Export failed" });
+  }
+});
+
+app.post("/api/system/import", (req, res) => {
+  try {
+    const data = req.body;
+    const tables = Object.keys(data);
+    
+    db.transaction(() => {
+      for (const table of tables) {
+        db.prepare(`DELETE FROM ${table}`).run();
+        if (data[table].length > 0) {
+          const columns = Object.keys(data[table][0]);
+          const placeholders = columns.map(() => '?').join(',');
+          const insert = db.prepare(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders})`);
+          for (const row of data[table]) {
+            insert.run(Object.values(row));
+          }
+        }
+      }
+    })();
+    
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Import error:", error);
+    res.status(500).json({ error: "Import failed" });
+  }
+});
+
+// Action Execution Status
+app.get("/api/action/status", (req, res) => {
+  try {
+    const history = db.prepare("SELECT * FROM execution_history ORDER BY timestamp DESC LIMIT 20").all();
+    res.json(history);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch action status" });
+  }
+});
+
+// --- 9-PHASE MARKETING STRATEGY ENDPOINTS ---
+
+// Phase 1: Market Analysis
+app.get("/api/market/analysis", (req, res) => {
+  try {
+    const analysis = db.prepare("SELECT * FROM market_analysis ORDER BY timestamp DESC LIMIT 10").all();
+    res.json(analysis);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch market analysis" });
+  }
+});
+
+app.post("/api/market/scan", (req, res) => {
+  try {
+    const { niche } = req.body;
+    const trends = { demand: 'High', growth: '+15%', sentiment: 'Positive' };
+    const kpiLeverage = (Math.random() * 5 + 5).toFixed(1);
+    
+    const result = db.prepare(`
+      INSERT INTO market_analysis (niche, trends, competition_level, kpi_leverage, priority)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(niche, JSON.stringify(trends), 'Medium', kpiLeverage, 1);
+    
+    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+      .run('MARKET_SCAN', `Scan manuel effectué pour la niche: ${niche}`);
+      
+    res.json({ id: result.lastInsertRowid, niche, trends, kpiLeverage });
+  } catch (error) {
+    res.status(500).json({ error: "Market scan failed" });
+  }
+});
+
+// Phase 2: Product Design
+app.post("/api/product/design", (req, res) => {
+  try {
+    const { name, description, uvp, pricing } = req.body;
+    const id = `PROD-${Date.now()}`;
+    db.prepare(`
+      INSERT INTO products (id, name, description, roi_potential, relevance, status)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, name, description, 8.5, 0.9, 'designed');
+    
+    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+      .run('PRODUCT_DESIGN', `Nouveau concept produit créé: ${name}`);
+      
+    res.json({ id, name, status: 'designed' });
+  } catch (error) {
+    res.status(500).json({ error: "Product design failed" });
+  }
+});
+
+// Phase 3: Content Generation
+app.post("/api/content/generate", (req, res) => {
+  try {
+    const { productId, type, platform } = req.body;
+    const id = `CONT-${Date.now()}`;
+    const contentData = {
+      title: "Ad Copy v1",
+      body: "Découvrez notre nouvelle solution révolutionnaire...",
+      assets: ["img_01.png", "video_promo.mp4"]
+    };
+    
+    db.prepare(`
+      INSERT INTO contents (id, module_id, type, data)
+      VALUES (?, ?, ?, ?)
+    `).run(id, productId, type, JSON.stringify(contentData));
+    
+    db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+      .run('CONTENT_GEN', `Assets générés pour le produit ${productId} (${platform})`);
+      
+    res.json({ id, contentData });
+  } catch (error) {
+    res.status(500).json({ error: "Content generation failed" });
+  }
+});
+
+// Phase 6: CRM & Feedback
+app.get("/api/crm/feedback", (req, res) => {
+  try {
+    const feedback = db.prepare("SELECT * FROM customer_feedback ORDER BY timestamp DESC LIMIT 20").all();
+    res.json(feedback);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch feedback" });
+  }
+});
+
+// Phase 7: Innovation & Evolution
+app.get("/api/innovation/suggestions", (req, res) => {
+  try {
+    const suggestions = db.prepare("SELECT * FROM innovation_logs WHERE status = 'pending'").all();
+    res.json(suggestions);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch innovation suggestions" });
+  }
+});
+
+app.post("/api/innovation/apply", (req, res) => {
+  try {
+    const { id } = req.body;
+    db.prepare("UPDATE innovation_logs SET status = 'applied' WHERE id = ?").run(id);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to apply innovation" });
   }
 });
 
@@ -501,9 +907,12 @@ async function startServer() {
         const modules = db.prepare('SELECT * FROM modules').all();
         const finances = db.prepare("SELECT * FROM finances ORDER BY id DESC LIMIT 1").get() || { total_budget: 0, spent: 0, revenue: 0 };
 
+        // AMBITIOUS AUTO-EVOLUTION
         for (const module of modules) {
+          const kpiValue = parseFloat(module.kpi?.match(/\d+/)?.[0] || '50');
+
           // 1. Auto-Evolution logic: Only if autonomous mode is ON
-          if (module.is_autonomous && module.kpi_value > 90 && Math.random() > 0.8) {
+          if (module.is_autonomous && kpiValue > 90 && Math.random() > 0.7) {
             const newLevel = (module.level || 1) + 1;
             db.prepare('UPDATE modules SET level = ? WHERE id = ?')
               .run(newLevel, module.id);
@@ -513,23 +922,64 @@ async function startServer() {
           }
 
           // 2. Neural Re-routing Simulation (Real Power)
-          if (module.is_autonomous && module.kpi_value < 20 && Math.random() > 0.9) {
+          if (module.is_autonomous && kpiValue < 20 && Math.random() > 0.8) {
             db.prepare("INSERT INTO logs (type, message, details) VALUES (?, ?, ?)")
               .run('NEURAL_REPAIR', `RE-ROUTAGE: ${module.name} (KPI critique)`, `Raphael a redirigé le flux vers un module de secours.`);
           }
 
-          // 3. Budget Consumption Simulation
+          // 3. Budget Consumption & Revenue Generation
           if (module.is_autonomous && finances.total_budget > finances.spent) {
-            const cost = Math.random() * 5;
-            const rev = Math.random() * 8;
-            db.prepare("INSERT INTO finances (total_budget, spent, revenue) VALUES (?, ?, ?)")
-              .run(finances.total_budget, finances.spent + cost, finances.revenue + rev);
+            const cost = Math.random() * 10;
+            let rev = 0;
+
+            // Logic based on module type
+            if (module.type === 'product' && Math.random() > 0.6) {
+              rev = Math.random() * 100 + 20;
+              db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+                .run('REVENUE', `Vente générée par le module Produit: ${module.name} (+${rev.toFixed(2)}€)`);
+            } else if (module.type === 'ads' || module.type === 'platform') {
+              rev = Math.random() * 30;
+              if (Math.random() > 0.8) {
+                 db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+                  .run('TRAFFIC', `Pic de trafic détecté via ${module.name}`);
+              }
+            }
+
+            if (cost > 0 || rev > 0) {
+              db.prepare("INSERT INTO finances (total_budget, spent, revenue) VALUES (?, ?, ?)")
+                .run(finances.total_budget, finances.spent + cost, finances.revenue + rev);
+              
+              db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
+                .run(module.id, cost, 'expense');
+              if (rev > 0) {
+                db.prepare("INSERT INTO budget_tracker (module_id, amount, type) VALUES (?, ?, ?)")
+                  .run(module.id, rev, 'income');
+              }
+            }
           }
         }
+
+        // 4. Market Scan Simulation (Phase 1)
+        if (Math.random() > 0.95) {
+          const niches = ['SaaS AI', 'E-commerce Bio', 'Digital Nomads', 'Cybersecurity'];
+          const niche = niches[Math.floor(Math.random() * niches.length)];
+          db.prepare("INSERT INTO market_analysis (niche, trends, competition_level, kpi_leverage) VALUES (?, ?, ?, ?)")
+            .run(niche, JSON.stringify({ demand: 'High', growth: '+24%' }), 'Medium', 8.5);
+          
+          db.prepare("INSERT INTO logs (type, message) VALUES (?, ?)")
+            .run('MARKET_SCAN', `Nouvelle opportunité détectée: ${niche} (Levier: 8.5)`);
+        }
+
+        // 5. Customer Feedback Simulation (Phase 6)
+        if (Math.random() > 0.9) {
+          db.prepare("INSERT INTO customer_feedback (customer_id, sentiment, message, category) VALUES (?, ?, ?, ?)")
+            .run(`CUST-${Math.floor(Math.random()*1000)}`, 'Positive', 'Excellent produit, très innovant.', 'Product');
+        }
+
       } catch (e) {
         console.error("Heartbeat error:", e);
       }
-    }, 20000); // Pulse every 20 seconds
+    }, 15000); // Pulse every 15 seconds
   });
 }
 

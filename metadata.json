@@ -1,5 +1,5 @@
 {
-  "name": "Realiter OS",
-  "description": "Système hybride de mapping visuel et d'orchestration de flux pour l'e-commerce automatisé.",
-  "requestFramePermissions": []
+  "name": "REALITER OS : SOVEREIGN",
+  "description": "Organisme Numérique Souverain. Orchestration autonome de la réalité par l'intelligence stratégique et l'exécution chirurgicale.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"]
 }
